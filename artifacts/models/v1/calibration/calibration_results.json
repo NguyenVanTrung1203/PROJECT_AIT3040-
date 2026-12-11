@@ -1,0 +1,67 @@
+{
+  "selected": {
+    "CV": {
+      "status": "PASS",
+      "k": 111,
+      "threshold": 0.555
+    },
+    "M5a": {
+      "status": "PASS",
+      "k": 99,
+      "threshold": 0.495
+    }
+  },
+  "overall": {
+    "CV": {
+      "support": 1680,
+      "positive": 876,
+      "negative": 804,
+      "tp": 808,
+      "fp": 100,
+      "tn": 704,
+      "fn": 68,
+      "accuracy": 0.9,
+      "precision": 0.8898678414096917,
+      "recall": 0.9223744292237442,
+      "f1": 0.905829596412556,
+      "fpr": 0.12437810945273632,
+      "roc_auc": 0.9562859219882325,
+      "average_precision": 0.952098981549955
+    },
+    "M5a": {
+      "support": 1680,
+      "positive": 876,
+      "negative": 804,
+      "tp": 828,
+      "fp": 94,
+      "tn": 710,
+      "fn": 48,
+      "accuracy": 0.9154761904761904,
+      "precision": 0.8980477223427332,
+      "recall": 0.9452054794520548,
+      "f1": 0.9210233592880979,
+      "fpr": 0.11691542288557213,
+      "roc_auc": 0.9667174969899361,
+      "average_precision": 0.964021105985332
+    }
+  },
+  "trajectory": {
+    "cv_ade_nm": 0.14957314313423814,
+    "cv_fde_nm": 0.305159300738586,
+    "m5a_ade_nm": 0.11689328109406373,
+    "m5a_fde_nm": 0.2448158010041211
+  },
+  "severe_qc": 0,
+  "scope": "OOF development threshold selection; not independent",
+  "gates": {
+    "real_fpr": "NOT_APPLICABLE",
+    "synthetic_recall": "NOT_APPLICABLE",
+    "synthetic_close": "NOT_APPLICABLE",
+    "legacy_D2": "NOT_APPLICABLE_SOURCE_SPECIFIC_GATES_ABSENT"
+  },
+  "legacy_comparable_components": {
+    "recall_delta_m5a_minus_cv": 0.022831050228310557,
+    "f1_delta_m5a_minus_cv": 0.01519376287554186,
+    "ade_ratio": 0.7815125004704551
+  }
+}

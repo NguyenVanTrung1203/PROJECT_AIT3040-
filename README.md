@@ -1,122 +1,60 @@
-# AIT3040 — Bản demo V1
+# AIT3040 — V1 dự báo quỹ đạo và đánh giá nguy cơ tương tác tàu
 
-Ứng dụng minh họa phát lại dữ liệu tàu, dự báo quỹ đạo M5a và đánh giá nguy cơ va chạm trên fixture tổng hợp. Đây là prototype học thuật để trình bày đồ án; không dùng cho điều hướng, vận hành tàu hoặc cảnh báo hàng hải thực tế.
+V1 là hệ thống nghiên cứu/học phần: từ lịch sử AIS-like của hai tàu, dự báo quỹ đạo 15 phút bằng Residual-GRU M5a, rồi tính điểm nguy cơ CC-DRI V4. Demo phát lại fixture synthetic năm tàu trên bản đồ. **Risk Score không phải xác suất va chạm**; hệ thống chưa được chứng nhận để cảnh báo hàng hải hoặc thay thế quyết định của thuyền viên.
 
-## Phạm vi V1
+## Phương pháp và kiến trúc
 
-- Replay có PLAY, PAUSE, RESUME, SEEK và RESET. Backend giữ session và replay clock trong bộ nhớ của một process.
-- Chế độ `S5 nhiều tàu` dùng fixture `s5-01-synthetic-denmark-water-v2` tại Baltic (tâm 55,70°N, 15,30°E), không phải AIS thật. Fixture gốc `s5-01-synthetic-denmark-v1` được giữ trong `_events_legacy()` để đối chiếu.
-- V1 dùng đánh giá thủ công khi PAUSED. PLAY chỉ phát lại chuyển động; automatic scheduler bị vô hiệu hóa.
-- Forecast sử dụng model M5a thật từ Model Package T14 bên ngoài repository. Risk dùng CC-DRI V4 và operating point được khóa cho prototype. Mỗi kết quả có trạng thái model, forecast, QC và quyết định alert/no-alert/unavailable.
-- `official_alerts=false`. Các giá trị operating point không phải ngưỡng cảnh báo hàng hải chính thức. Review tích hợp của Toàn còn pending.
+Nghiên cứu dùng 2.400 encounter mô phỏng Yang Lei. Nhóm gộp Train và Validation của tác giả thành Development 1.680 encounter để thực hiện 5-Fold Cross-Validation, đồng thời giữ nguyên Test tác giả gồm 720 encounter để đánh giá cuối cùng. Trong protocol hiện tại, Test không tham gia training, fit scaler, chọn checkpoint hoặc hiệu chỉnh threshold. Chi tiết phương pháp và lưu ý về mức độ độc lập của đánh giá nằm trong [Phương pháp nghiên cứu](docs/RESEARCH_METHODOLOGY.md).
 
-## Kiến trúc tổng thể
+Backend FastAPI quản lý replay, history theo thời gian UTC, dự báo và risk; frontend React/Leaflet hiển thị bản đồ và kết quả. M5a có **15.390 tham số**, nhận **10** mốc history và dự báo **15** mốc; CV là baseline. Projection và QC kiểm soát động học. CC-DRI V4 dùng Predicted CPA, Current CPA và rule heuristic. Package V1, runtime lock **117 source** và trusted pin xác minh integrity khi nạp. Ngưỡng M5a **0,495**, CV **0,555**, so sánh `>=`; Contract V1 được giữ nguyên.
 
-React/Leaflet hiển thị tàu và điều khiển Replay qua FastAPI. Backend giữ session và snapshot của fixture, dựng cặp tàu và gọi M5a từ Model Package đã khóa; Risk Engine V4 tính CPA, risk và alert cho yêu cầu thủ công khi PAUSED. Source automatic scheduler được giữ cho phiên bản mở rộng nhưng không được khởi chạy trong V1.
+Cấu trúc chính: `backend/` API; `frontend/` giao diện; `src/` loader, model, risk và runtime; `scripts/` khởi động và runner nghiên cứu; `configs/`, `contracts/`, `tests/`; `artifacts/models/v1/` package tối thiểu; `artifacts/manifests/` lock/pin; `docs/` phương pháp, kết quả và thiết kế. Dataset đầy đủ cùng artifact training/benchmark có checksum được cung cấp riêng, không nằm trong Git.
 
-## Yêu cầu
+## Kết quả chính thức
 
-- Windows PowerShell 7 hoặc Windows PowerShell 5.1.
-- Python 3.12 với dependencies trong `requirements-dev.txt`, gồm PyTorch CPU hoặc wheel CUDA tương thích.
-- Node.js và npm.
-- Model Package M5a T14 cùng external manifest pin hợp lệ, được chuyển riêng cho máy chạy ứng dụng.
-- Bộ dữ liệu nghiên cứu không cần cho demo Replay; `DATASET_ROOT` chỉ cần khi chạy dataset tools hoặc tests có Q1 access guard.
+| Author Test | CV | Final M5a |
+|---|---:|---:|
+| ADE (NM) | 0.148030 | 0.110555 |
+| FDE (NM) | 0.301214 | 0.227851 |
+| Recall | 0.896000 | 0.941333 |
+| F1 | 0.878431 | 0.909794 |
+| ROC-AUC | 0.939741 | 0.957813 |
+| Severe QC | 0 | 0 |
 
-Không đưa `DATASET_FINAL`, raw AIS, checkpoint, scaler, Model Package hoặc file `.env` vào Git. `.env` đã được ignore. Không sửa package bất biến hoặc external pin để làm cho kiểm tra thành công.
+**SCIENTIFIC_BENCHMARK_STATUS: BENCHMARK_FAIL**, vì CV recall 0,896 thấp hơn gate 0,90 đã cố định trước Test. M5a đạt các tiêu chí áp dụng cho mô hình đề xuất; không thay threshold hay gate sau khi xem Test. Hạn chế nổi bật: M5a recall Overtaking 82,93%, FPR Head-on 23,46%. Xem [kết quả đầy đủ](docs/EXPERIMENTAL_RESULTS.md).
 
-## Chuẩn bị môi trường
+## Cài đặt và chạy demo
 
-Tạo virtual environment và cài dependencies một lần. Chọn bản PyTorch phù hợp máy trước khi cài requirements:
+Cần Windows, Python 3.12, Node.js/npm. Tại root repository, cài dependency theo [requirements-dev.txt](requirements-dev.txt) và frontend lockfile:
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Set-Location frontend
 npm ci
 Set-Location ..
-```
-
-Đối với GPU, cài wheel PyTorch tương thích với driver/CUDA của máy. Không cài hoặc ghi file vào Model Package.
-
-Tạo cấu hình riêng trên máy:
-
-```powershell
 Copy-Item .env.example .env
-notepad .env
 ```
 
-Điền đường dẫn tuyệt đối của `AIT3040_MODEL_PACKAGE` và `AIT3040_MODEL_MANIFEST_PIN`. External pin phải nằm ngoài thư mục package. Giữ nguyên các trường authority, scope, Model Lock ID, thresholds và `AIT3040_OFFICIAL_ALERTS=false`. `AIT3040_PYTHON` mặc định là `.venv\Scripts\python.exe`; có thể đặt đường dẫn virtual environment khác. Để chạy dataset tools/Q1 tests, điền `DATASET_ROOT`; trường này không bắt buộc cho demo synthetic.
-
-Backend startup script kiểm tra Python/import dependencies, các trường cấu hình, package, external pin, dataset path nếu được điền và port trước khi khởi động. Integrity verifier kiểm tra Model Package khi runtime được khởi tạo để đánh giá lần đầu.
-
-## Khởi chạy
-
-Mở hai cửa sổ PowerShell tại thư mục repository.
-
-Cửa sổ 1 — backend:
+Đặt `AIT3040_PYTHON` trong `.env` tới Python của môi trường và kiểm tra đường dẫn package/pin. Không đưa `.env`, môi trường ảo hoặc `node_modules` vào Git. Từ root repository, mở hai PowerShell:
 
 ```powershell
 .\scripts\start_backend.ps1
-```
-
-Cửa sổ 2 — frontend:
-
-```powershell
+# PowerShell thứ hai
 .\scripts\start_frontend.ps1
 ```
 
-Mặc định:
+Mở `http://127.0.0.1:5173/`, chọn **S5 nhiều tàu**, bắt đầu replay, SEEK đến phút 15 rồi chọn cặp A–B để dự báo, hoặc đánh giá cả 10 cặp. Chỉ đánh giá risk khi **PAUSED**. Fixture đã kiểm: phút 15 có 1 alert/9 no-alert, A–B risk 0,964387; phút 9 có 4 cặp unavailable do thiếu history. Unavailable không đồng nghĩa no-alert.
 
-- Ứng dụng: <http://127.0.0.1:5173/>
-- Backend health: <http://127.0.0.1:8000/health>
-- API documentation: <http://127.0.0.1:8000/docs>
-- Runtime status: <http://127.0.0.1:8000/api/v1/runtime/status>
-- Scheduler status: <http://127.0.0.1:8000/api/v1/runtime/scheduler>
+## Tái lập nghiên cứu
 
-Dừng mỗi server bằng `Ctrl+C` trong cửa sổ tương ứng. Scripts sử dụng port 8000 và 5173; giải phóng các port này trước khi khởi chạy.
+Cần DATASET_FINAL, supplementary Yang Lei và artifact split/fold/OOF/calibration có checksum được cung cấp riêng. Quy trình: dựng manifest author/fold bằng `scripts/build_yanglei_cv_manifest.py`; chạy `scripts/run_yanglei_cv.py`; hiệu chỉnh OOF bằng `scripts/calibrate_yanglei_oof.py`; train final bằng `scripts/run_yanglei_final.py`; sau khi khóa model/ngưỡng và cấp quyền Author Test, đánh giá bằng `scripts/benchmark_yanglei_author_test.py`. Dùng `--help` để xem tham số và cung cấp đường dẫn ngoài repo. Không dùng Test để điều chỉnh model hay threshold. Luồng run mới đã được kiểm bằng fixture; chưa tái lập toàn bộ một run khoa học mới sau hợp nhất.
 
-## Kịch bản demo 5–10 phút
+## Tài liệu và nguồn
 
-1. Chọn **S5 nhiều tàu** và đợi session/track xuất hiện trên bản đồ.
-2. Dùng SEEK tới `2024-11-01 00:09 UTC`; session chuyển sang PAUSED. Chọn cặp A–B và bấm **Đánh giá Risk và forecast**.
-3. Tại 00:09, kiểm tra A–B alert, A–C no-alert, A–E insufficient data. Dùng **Đánh giá tất cả 10 cặp** để xem toàn bộ kết quả.
-4. Pause. Có thể đánh giá thủ công một cặp hoặc toàn bộ cặp khi session ở PAUSED.
-5. SEEK tới `2024-11-01 00:15 UTC` và đánh giá thủ công tất cả 10 cặp khi PAUSED.
-6. Thử SEEK/RESET. Kết quả thuộc session/generation cũ phải hết hiệu lực; bản đồ không được trình bày forecast cũ như forecast hiện hành.
+- [Phương pháp nghiên cứu](docs/RESEARCH_METHODOLOGY.md)
+- [Kết quả thực nghiệm và hạn chế](docs/EXPERIMENTAL_RESULTS.md)
+- [Thiết kế hệ thống và demo](docs/SYSTEM_DESIGN.md)
+- [Contract V1](contracts/integration_contract.md) và [API schema](contracts/api_contract.yaml)
 
-Anchor 00:09 được kiểm chứng với 1 alert, 5 no-alert và 4 unavailable; A–B risk tham chiếu khoảng `0.8832455466`. Anchor 00:15 được kiểm chứng với 1 alert và 9 no-alert; A–B risk khoảng `0.9638132257`. Đây là kết quả của fixture và model hiện có, không phải giá trị được hardcode cho demo. Hiệu năng đo được trên máy tham chiếu nằm trong báo cáo bàn giao.
-
-Fixture là dữ liệu tổng hợp có dạng minh họa, không đại diện tuyến hàng hải thật. Không gán nhãn va chạm AIS thật.
-
-## Kiểm thử mục tiêu
-
-Sau khi cấu hình `.env`, từ thư mục gốc có thể chạy:
-
-```powershell
-$env:DATASET_ROOT = '<đường-dẫn-DATASET_FINAL>'
-.\.venv\Scripts\python.exe -m pytest -p scripts.q1_test_access_guard tests/unit/test_s5_07b_batch_runtime.py tests/unit/test_s5_07b_http_surface.py -q
-```
-
-Frontend checks:
-
-```powershell
-Set-Location frontend
-npm test -- --reporter=dot
-npm run build
-Set-Location ..
-```
-
-Không bỏ Q1 guard để làm tests pass. Full regression, training, calibration và T15 benchmark không thuộc quy trình chạy demo.
-
-## Giới hạn đã biết
-
-- V1 chỉ dùng fixture tổng hợp; Real AIS và Real Collision Case Study được hoãn.
-- Automatic evaluation bị vô hiệu hóa trong V1. Một backend process hỗ trợ một active S5 session; session, alert state và cache không bền qua restart.
-- Runtime trust model dành cho prototype học thuật. Đường manual kiểm tra integrity và authority khi đánh giá; process/RAM tampering không được bảo vệ.
-- Model Lock không phê duyệt runtime integration hoặc production use. Không phát cảnh báo hàng hải chính thức.
-- Trung đã xác nhận manual V1 và zoom/pan trên Chrome; Toàn chưa review interface.
-- Basemap có thể cần kết nối internet nếu tile provider không cache tile cục bộ.
-- V1 không chứng minh benchmark superiority, operational safety, generalization sang AIS thật hoặc khả năng triển khai production.
-
-Xem `docs/trung/S4_FINAL_HANDOFF.md` để biết quy trình chuyển Model Package và external pin. Báo cáo phạm vi V1, kiểm thử, Git handoff và các giới hạn hiện tại nằm tại `docs/S5_FINAL_V1_HANDOVER_REPORT.md`.
+Yang Lei (杨磊), 2026, *Research data and code for: COLREGs-Constrained Dynamic Collision-Risk Assessment for Complex Ship Encounters Using AIS-Based Trajectory Prediction*, [Mendeley Data Version 1](https://data.mendeley.com/datasets/zbn3b9ppn2/1), DOI [10.17632/zbn3b9ppn2.1](https://doi.org/10.17632/zbn3b9ppn2.1), giấy phép [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Nhóm dùng AIS-like mô phỏng, xử lý thành tensor/manifest, thực hiện 5-fold và tự huấn luyện M5a; weights không phải checkpoint của tác giả. Ghi công không hàm ý tác giả bảo trợ dự án. Quyền công bố code, weights, package và điều khoản dependency cần chủ sở hữu dự án xác nhận trước khi phát hành công khai.

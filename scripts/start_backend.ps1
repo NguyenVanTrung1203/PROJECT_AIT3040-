@@ -43,17 +43,12 @@ foreach ($name in @('AIT3040_MODEL_PACKAGE', 'AIT3040_MODEL_MANIFEST_PIN',
     }
 }
 
-$packagePath = [System.IO.Path]::GetFullPath($env:AIT3040_MODEL_PACKAGE)
-$repoPrefix = $repoRoot.TrimEnd('\') + '\'
-if (-not (Test-Path -LiteralPath $packagePath -PathType Container)) {
-    throw "External model package directory not found: $packagePath"
-}
-if ($packagePath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw 'AIT3040_MODEL_PACKAGE must be stored outside the Git repository.'
-}
-if (-not (Test-Path -LiteralPath $env:AIT3040_MODEL_MANIFEST_PIN -PathType Leaf)) {
-    throw "External manifest pin not found: $($env:AIT3040_MODEL_MANIFEST_PIN)"
-}
+$packagePath = if ([System.IO.Path]::IsPathRooted($env:AIT3040_MODEL_PACKAGE)) { $env:AIT3040_MODEL_PACKAGE } else { Join-Path $repoRoot $env:AIT3040_MODEL_PACKAGE }
+$pinPath = if ([System.IO.Path]::IsPathRooted($env:AIT3040_MODEL_MANIFEST_PIN)) { $env:AIT3040_MODEL_MANIFEST_PIN } else { Join-Path $repoRoot $env:AIT3040_MODEL_MANIFEST_PIN }
+$env:AIT3040_MODEL_PACKAGE = [System.IO.Path]::GetFullPath($packagePath)
+$env:AIT3040_MODEL_MANIFEST_PIN = [System.IO.Path]::GetFullPath($pinPath)
+if (-not (Test-Path -LiteralPath $env:AIT3040_MODEL_PACKAGE -PathType Container)) { throw 'Model package directory not found.' }
+if (-not (Test-Path -LiteralPath $env:AIT3040_MODEL_MANIFEST_PIN -PathType Leaf)) { throw 'Independent manifest pin not found.' }
 if ($env:DATASET_ROOT -and -not (Test-Path -LiteralPath $env:DATASET_ROOT -PathType Container)) {
     throw "DATASET_ROOT was set but does not exist: $($env:DATASET_ROOT)"
 }

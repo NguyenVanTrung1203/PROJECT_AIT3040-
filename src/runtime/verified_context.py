@@ -7,6 +7,7 @@ from io import BytesIO
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import threading
 from types import MappingProxyType
@@ -15,22 +16,12 @@ import time
 
 import numpy as np
 import torch
-import yaml
 
-from src.inference.m5a_wrapper import CHECKPOINT_SHA, MANIFEST_SHA as ARTIFACT_MANIFEST_SHA, RUN
 from src.models.m5a import ResidualGRU
 from src.models.scalers import TrainOnlyScaler
-from src.release.offline_lock import DETACHED, MANIFEST, PAYLOAD, LockError, validate_manifest_values
 from src.risk.adapter import REFERENCE_HASH, verify_reference
-from src.runtime.config import AUTHORITY, LOCK_ID, MANIFEST_SHA, PAYLOAD_SHA, THRESHOLDS, RuntimeConfig
+from src.runtime.config import (AUTHORITY, RuntimeConfig, FINAL_LOCK_ID, FINAL_PIN_SHA, FINAL_THRESHOLDS)
 
-PROJECTION_CONFIG_SHA = 'a3cb3a5a767d15dc1adc4669f33b0717b638bd8e11a41aa7f415d223024e35bf'
-BOUND_SOURCES = ('src/inference/m5a_wrapper.py', 'src/models/m5a.py',
-                 'src/models/scalers.py', 'src/models/pipeline.py',
-                 'src/models/kinematics.py', 'src/training/engine.py',
-                 'src/training/loss.py', 'src/models/__init__.py',
-                 'src/release/offline_lock.py', 'configs/model_config.yaml',
-                 'configs/projection_config.yaml')
 
 
 class VerifiedContextError(RuntimeError):
@@ -64,7 +55,7 @@ class BatchToken:
     def assert_binding(self, context: 'VerifiedRuntimeContext', snapshot, candidate):
         self.assert_live()
         if (context.identity != self.context_identity or context.config_identity != self.config_identity or
-                context.model_generation != self.model_generation or self.lock_id != LOCK_ID or
+                context.model_generation != self.model_generation or self.lock_id != context.config.lock_id or
                 self.pin_sha256 != context.identity_obj['pin_sha256'] or
                 snapshot.session_id != self.session_id or snapshot.session_version != self.session_generation or
                 snapshot.snapshot_id != self.snapshot_id or snapshot.anchor_utc != self.anchor_utc or
@@ -95,111 +86,83 @@ def _read_package_file(root: Path, relative: str) -> bytes:
 
 
 def _load_package(config: RuntimeConfig) -> tuple[dict, dict[str, bytes], str, dict]:
-    if type(config) is not RuntimeConfig:
-        raise VerifiedContextError('runtime configuration type mismatch')
+    return _load_final_package(config)
+
+
+def _load_final_package(config: RuntimeConfig):
+    """Verify the separate pinned candidate lock without modifying the T14 lock."""
+
+    # The trusted pin and lock live outside the model package.
+    if type(config) is not RuntimeConfig or config.lock_id != FINAL_LOCK_ID:
+        raise VerifiedContextError('candidate configuration mismatch')
     root = config.package_path.resolve(strict=True)
-    pin_path = config.pin_path.resolve(strict=True)
-    if not root.is_dir() or pin_path.is_relative_to(root) or pin_path.is_symlink() or not pin_path.is_file():
-        raise VerifiedContextError('external package or pin path is invalid')
-
-    pin_bytes = pin_path.read_bytes()
-    try:
-        pin = json.loads(pin_bytes.decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise VerifiedContextError('external pin is invalid') from exc
-    if (pin.get('manifest_sha256'), pin.get('payload_sha256'), pin.get('lock_id')) != (MANIFEST_SHA, PAYLOAD_SHA, LOCK_ID):
-        raise VerifiedContextError('external pin identity mismatch')
-
-    manifest_bytes = _read_package_file(root, MANIFEST)
-    manifest_sha = _sha256(manifest_bytes)
-    if manifest_sha != MANIFEST_SHA:
-        raise VerifiedContextError('manifest pin mismatch')
-    detached_bytes = _read_package_file(root, DETACHED)
-    if detached_bytes.decode('ascii').strip() != manifest_sha:
-        raise VerifiedContextError('detached checksum mismatch')
-    try:
-        manifest = validate_manifest_values(json.loads(manifest_bytes.decode('utf-8')))
-    except (UnicodeDecodeError, json.JSONDecodeError, LockError, TypeError) as exc:
-        raise VerifiedContextError('Model Lock manifest semantics are invalid') from exc
-    if (manifest.get('lock_id'), manifest.get('package_identity'), manifest.get('payload_sha256')) != (LOCK_ID, PAYLOAD_SHA, PAYLOAD_SHA):
-        raise VerifiedContextError('Model Lock identity mismatch')
-
-    payload_bytes = _read_package_file(root, PAYLOAD)
-    if _sha256(payload_bytes) != PAYLOAD_SHA:
-        raise VerifiedContextError('package payload identity mismatch')
-    try:
-        payload = json.loads(payload_bytes.decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise VerifiedContextError('package payload index is invalid') from exc
-    expected = payload.get('files') if isinstance(payload, dict) and payload.get('version') == 1 else None
-    if not isinstance(expected, dict) or not expected:
-        raise VerifiedContextError('package payload inventory is invalid')
-
-    actual: set[str] = set()
-    for path in root.rglob('*'):
-        if path.is_symlink():
-            raise VerifiedContextError('package symlink is forbidden')
-        if path.is_file():
-            relative = path.relative_to(root).as_posix()
-            if relative not in (PAYLOAD, MANIFEST, DETACHED):
-                actual.add(relative)
-    if actual != set(expected):
+    pin = config.pin_path
+    if not root.is_dir() or pin.is_symlink() or not pin.is_file() or pin.resolve().is_relative_to(root):
+        raise VerifiedContextError('independent pin must be outside package')
+    pin_bytes = pin.read_bytes()
+    if _sha256(pin_bytes) != FINAL_PIN_SHA:
+        raise VerifiedContextError('independent pin mismatch')
+    pin_data = json.loads(pin_bytes)
+    lock_bytes = _read_package_file(pin.resolve().parent, pin_data['runtime_lock_path'])
+    if _sha256(lock_bytes) != pin_data['runtime_lock_sha256']:
+        raise VerifiedContextError('runtime lock mismatch')
+    lock = json.loads(lock_bytes)
+    if (lock['lock_id'] != FINAL_LOCK_ID or lock['product_version'] != 'V1' or
+        lock['scope'] != 'ACADEMIC_PROTOTYPE' or lock['scientific_benchmark_status'] != 'BENCHMARK_FAIL' or
+        lock['thresholds'] != {'M5a': '0.495', 'CV': '0.555'} or lock['comparator'] != '>='):
+        raise VerifiedContextError('runtime lock semantics mismatch')
+    expected = lock['artifact_sha256']
+    actual = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+    if actual != set(expected) or any(p.is_symlink() for p in root.rglob('*')):
         raise VerifiedContextError('package inventory mismatch')
-
-    contents: dict[str, bytes] = {}
-    for relative, expected_sha in expected.items():
-        data = _read_package_file(root, relative)
-        if _sha256(data) != expected_sha:
-            raise VerifiedContextError('package payload hash mismatch: ' + relative)
-        contents[relative] = data
-
+    contents = {}
+    for name, digest in expected.items():
+        contents[name] = _read_package_file(root, name)
+        if _sha256(contents[name]) != digest:
+            raise VerifiedContextError('artifact hash mismatch: ' + name)
+    original = json.loads(contents['candidate_manifest.json'])
+    provenance = json.loads(contents['runtime_manifest.json'])
+    if (original['checkpoint_sha256'] != lock['original_checkpoint_sha256'] or original['epoch'] != 45 or
+        original['product_version'] != 'V1' or provenance['original_checkpoint_sha256'] != lock['original_checkpoint_sha256'] or
+        provenance['safe_weights_sha256'] != _sha256(contents['model_weights.pt']) or
+        original.get('package_role') != 'CANDIDATE_NOT_ACTIVATED' or
+        provenance.get('runtime_role') != 'OFFICIAL_V1_ACADEMIC_DEMO_ACTIVE' or
+        provenance.get('activation') != {'status': 'ACTIVE', 'scope': 'ACADEMIC_PROTOTYPE',
+                                        'historical_candidate_manifest_role': 'CANDIDATE_NOT_ACTIVATED',
+                                        'scientific_benchmark_status': 'BENCHMARK_FAIL'}):
+        raise VerifiedContextError('checkpoint provenance mismatch')
     source_root = Path(__file__).resolve().parents[2]
-    source_hashes = {}
-    for name in BOUND_SOURCES:
-        packaged = contents.get('snapshot/' + name)
-        if packaged is None:
-            raise VerifiedContextError('bound source is absent from Model Lock: ' + name)
-        worktree = (source_root / name).read_bytes()
-        if worktree.replace(b'\r\n', b'\n') != packaged.replace(b'\r\n', b'\n'):
-            raise VerifiedContextError('runtime source differs from pinned snapshot: ' + name)
-        source_hashes[name] = _sha256(packaged)
-
-    run_dir = f'snapshot/artifacts/checkpoints/{RUN}'
-    checksum_path = f'{run_dir}/checksums.sha256'
-    checksum_bytes = contents.get(checksum_path)
-    if checksum_bytes is None or _sha256(checksum_bytes) != ARTIFACT_MANIFEST_SHA:
-        raise VerifiedContextError('T10 artifact checksum manifest mismatch')
-    try:
-        entries: dict[str, str] = {}
-        for line in checksum_bytes.decode('utf-8').splitlines():
-            digest, name = line.split('  ', 1)
-            if PurePosixPath(name).name != name or name in entries:
-                raise ValueError('invalid artifact checksum entry')
-            entries[name] = digest
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise VerifiedContextError('T10 artifact checksum manifest is invalid') from exc
-    if len(entries) != 12 or entries.get('best_model.pt') != CHECKPOINT_SHA:
-        raise VerifiedContextError('T10 artifact identity mismatch')
-    for name, expected_sha in entries.items():
-        data = contents.get(f'{run_dir}/{name}')
-        if data is None or _sha256(data) != expected_sha:
-            raise VerifiedContextError('T10 artifact hash mismatch: ' + name)
-
+    for name, digest in lock['source_sha256'].items():
+        if _sha256(_read_package_file(source_root, name)) != digest:
+            raise VerifiedContextError('source mismatch: ' + name)
+    config_bytes = _read_package_file(source_root, 'src/runtime/config.py')
+    normalized, count = re.subn(rb'FINAL_PIN_SHA = "[0-9a-f]{64}"', b'FINAL_PIN_SHA = "<PIN>"', config_bytes)
+    if count != 1 or _sha256(normalized) != lock['config_normalized_sha256']:
+        raise VerifiedContextError('configuration source mismatch')
     verify_reference()
-    identity_obj = {
-        'manifest_sha256': manifest_sha,
-        'payload_sha256': _sha256(payload_bytes),
-        'pin_sha256': _sha256(pin_bytes),
-        'lock_id': manifest.get('lock_id'),
-        'package_identity': manifest.get('package_identity'),
-        'source_hashes': source_hashes,
-        'artifact_manifest_sha256': _sha256(checksum_bytes),
-        'risk_reference_sha256': REFERENCE_HASH,
-    }
-    identity = _sha256(json.dumps(identity_obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
-    metadata = {'manifest': manifest, 'payload': payload, 'pin_sha256': _sha256(pin_bytes),
-                'identity_obj': identity_obj, 'run_dir': run_dir, 'artifact_entries': entries}
-    return metadata, contents, identity, identity_obj
+    identity_obj = {'lock_id': FINAL_LOCK_ID, 'runtime_lock_sha256': _sha256(lock_bytes),
+                    'pin_sha256': _sha256(pin_bytes), 'weights_sha256': _sha256(contents['model_weights.pt']),
+                    'source_sha256': lock['source_sha256']}
+    identity = _sha256(json.dumps(identity_obj, sort_keys=True, separators=(',', ':')).encode())
+    release = {'lock_id': FINAL_LOCK_ID, 'package_identity': lock['artifact_sha256']['candidate_manifest.json'],
+               'operating_points': {'M5a': {'threshold': '0.495'}, 'CV': {'threshold': '0.555'}, 'comparator': '>='}}
+    contents['_candidate_weights'] = contents['model_weights.pt']
+    return {'manifest': release, 'identity_obj': identity_obj, 'candidate_lock': lock}, contents, identity, identity_obj
+
+
+def resolve_final_threshold(config, manifest, active_models, *, official_alert=False):
+    from src.runtime.config import ThresholdResult
+    if (official_alert or config.official_alerts or config.scope!='ACADEMIC_PROTOTYPE' or
+        config.authority!=AUTHORITY or config.lock_id!=FINAL_LOCK_ID):
+        return ThresholdResult(False,None,'SCOPE_UNAUTHORIZED')
+    if not isinstance(active_models,tuple) or len(active_models)!=2 or active_models[0]!=active_models[1] or active_models[0] not in FINAL_THRESHOLDS:
+        return ThresholdResult(False,None,'MODEL_UNAVAILABLE')
+    model=active_models[0];points=manifest.get('operating_points',{})
+    if (config.m5a_threshold!=FINAL_THRESHOLDS['M5a'] or config.cv_threshold!=FINAL_THRESHOLDS['CV'] or
+        manifest.get('lock_id')!=FINAL_LOCK_ID or points.get('comparator')!='>=' or
+        Decimal(str(points.get(model,{}).get('threshold'))) != FINAL_THRESHOLDS[model]):
+        return ThresholdResult(False,None,'THRESHOLD_INVALID')
+    return ThresholdResult(True,FINAL_THRESHOLDS[model],None,AUTHORITY,'>=')
 
 
 def _load_scaler(data: bytes, expected_kind: str) -> TrainOnlyScaler:
@@ -227,45 +190,22 @@ class VerifiedInference:
 
 
 def _load_inference(config: RuntimeConfig, metadata: dict, contents: Mapping[str, bytes]) -> VerifiedInference:
-    run_dir = metadata['run_dir']
-    entries = metadata['artifact_entries']
     try:
-        manifest = json.loads(contents[f'{run_dir}/training_manifest.json'].decode('utf-8'))
-        run_config = yaml.safe_load(contents[f'{run_dir}/run_config.yaml'])
-        projection = contents['snapshot/configs/projection_config.yaml']
-        model_config = contents['snapshot/configs/model_config.yaml']
-        if _sha256(projection) != PROJECTION_CONFIG_SHA:
-            raise ValueError('projection config differs from the approved source')
-        if _sha256(model_config) != entries['run_config.yaml']:
-            raise ValueError('repository model config differs from T10 run config')
-        checkpoint_bytes = contents[f'{run_dir}/best_model.pt']
-        checkpoint = torch.load(BytesIO(checkpoint_bytes), map_location='cpu', weights_only=True)
-        if (manifest['run_id'] != RUN or manifest['best_epoch'] != 1 or manifest['seed'] != 20261110
-                or manifest['checkpoint_sha256'] != entries['best_model.pt']
-                or manifest['x_scaler_sha256'] != entries['x_scaler.json']
-                or manifest['residual_scaler_sha256'] != entries['residual_scaler.json']
-                or manifest['model_config_sha256'] != entries['run_config.yaml']
-                or checkpoint['artifact_kind'] != 'TRAINING_CANDIDATE' or checkpoint['epoch'] != 1
-                or checkpoint['seed'] != manifest['seed'] or checkpoint['config'] != run_config
-                or checkpoint['scalers'] != {'input': 'x_scaler.json', 'residual': 'residual_scaler.json'}
-                or checkpoint['dataset_manifest_sha256'] != manifest['dataset_manifest_sha256']):
-            raise ValueError('run provenance/config mismatch')
-        x_scaler = _load_scaler(contents[f'{run_dir}/x_scaler.json'], 'input')
-        residual_scaler = _load_scaler(contents[f'{run_dir}/residual_scaler.json'], 'residual')
-        if config.device not in ('cpu', 'cuda'):
-            raise ValueError('an explicit cpu or cuda device is required')
-        if config.device == 'cuda' and not torch.cuda.is_available():
-            raise ValueError('CUDA is unavailable')
-        device = torch.device(config.device)
+        state = torch.load(BytesIO(contents['_candidate_weights']), map_location='cpu', weights_only=True)
+        if state['epoch'] != 45:
+            raise ValueError('candidate epoch mismatch')
         model = ResidualGRU()
-        model.load_state_dict(checkpoint['model_state'], strict=True)
-        if sum(parameter.numel() for parameter in model.parameters()) != 15390:
-            raise ValueError('model parameter count mismatch')
+        model.load_state_dict(state['model_state'], strict=True)
+        if sum(p.numel() for p in model.parameters()) != 15390:
+            raise ValueError('candidate parameter count')
+        if config.device == 'cuda' and not torch.cuda.is_available():
+            raise ValueError('CUDA unavailable')
+        device = torch.device(config.device)
         model.to(device).eval()
-        return VerifiedInference(model, x_scaler, residual_scaler, device)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, yaml.YAMLError,
-            KeyError, RuntimeError, TypeError, ValueError) as exc:
-        raise VerifiedContextError('verified model bytes could not be loaded') from exc
+        return VerifiedInference(model, _load_scaler(contents['training/x_scaler.json'], 'input'),
+                                 _load_scaler(contents['training/residual_scaler.json'], 'residual'), device)
+    except Exception as exc:
+        raise VerifiedContextError('candidate model loading failed') from exc
 
 
 def _config_identity(config: RuntimeConfig) -> str:
@@ -349,26 +289,7 @@ class VerifiedRuntimeContext:
         with self._lock:
             self._threshold_semantic_check_count += 1
         cfg = self.config
-        if official_alert or cfg.official_alerts or cfg.scope != 'ACADEMIC_PROTOTYPE':
-            return ThresholdResult(False, None, 'SCOPE_UNAUTHORIZED')
-        if cfg.authority != AUTHORITY or cfg.lock_id != LOCK_ID:
-            return ThresholdResult(False, None, 'AUTHORITY_UNAVAILABLE')
-        if (not isinstance(active_models, tuple) or len(active_models) != 2 or
-                not all(isinstance(model, str) for model in active_models) or
-                active_models[0] != active_models[1] or active_models[0] not in THRESHOLDS):
-            return ThresholdResult(False, None, 'MODEL_UNAVAILABLE')
-        if cfg.m5a_threshold != THRESHOLDS['M5a'] or cfg.cv_threshold != THRESHOLDS['CV']:
-            return ThresholdResult(False, None, 'THRESHOLD_INVALID')
-        points = manifest.get('operating_points', {})
-        model = active_models[0]
-        try:
-            threshold = Decimal(str(points.get(model, {}).get('threshold')))
-        except Exception:
-            return ThresholdResult(False, None, 'RELEASE_UNAVAILABLE')
-        if (manifest.get('lock_id') != LOCK_ID or manifest.get('package_identity') != PAYLOAD_SHA or
-                points.get('comparator') != '>=' or not threshold.is_finite() or threshold != THRESHOLDS[model]):
-            return ThresholdResult(False, None, 'RELEASE_UNAVAILABLE')
-        return ThresholdResult(True, THRESHOLDS[model], None, AUTHORITY, '>=')
+        return resolve_final_threshold(cfg, manifest, active_models, official_alert=official_alert)
 
     def resolve_threshold(self, active_models: tuple[str, str], *, official_alert: bool = False):
         with self._lock:

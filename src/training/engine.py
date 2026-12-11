@@ -38,7 +38,7 @@ def severe_qc(pred, anchor):
     return (speed > 50 + 1e-9).any(dim=1) | (scalar > 3 + 1e-9).any(dim=1) | ((delta > math.radians(30 + 1e-9)) & moving).any(dim=1)
 
 
-def validate(model, batches, xs, rs, device):
+def validate(model, batches, xs, rs, device, *, require_real_ais=True):
     model.eval()
     groups = {}
     severe = 0
@@ -64,11 +64,11 @@ def validate(model, batches, xs, rs, device):
         raise ValueError('empty validation')
     by_source = {s: {'ade_nm': g['sum_ade']/g['count'], 'fde_nm': g['sum_fde']/g['count'], 'vessels': g['count']} for s,g in groups.items()}
     real = [v for k, v in by_source.items() if k in ('real_ais', 'real_ais_kattegat_v3')]
-    if not real:
+    if not real and require_real_ais:
         raise ValueError('Real AIS validation metadata unavailable')
     return {'ade_nm': sum(g['sum_ade'] for g in groups.values())/count,
             'fde_nm': sum(g['sum_fde'] for g in groups.values())/count,
-            'real_ais_ade_nm': sum(g['ade_nm']*g['vessels'] for g in real)/sum(g['vessels'] for g in real),
+            'real_ais_ade_nm': (sum(g['ade_nm']*g['vessels'] for g in real)/sum(g['vessels'] for g in real)) if real else None,
             'severe_vessels': severe, 'sources': by_source, 'vessels': count}
 
 
