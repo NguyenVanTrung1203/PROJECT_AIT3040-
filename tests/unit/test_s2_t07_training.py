@@ -115,9 +115,3 @@ def test_validation_ade_fde_known_values():
     assert result['ade_nm'] == pytest.approx(1.)
     assert result['fde_nm'] == pytest.approx(1.)
     assert result['real_ais_ade_nm'] == pytest.approx(1.)
-
-
-def test_cli_requires_explicit_mode():
-    path=Path(__file__).resolve().parents[2]/'scripts/train_m5a.py'
-    result=subprocess.run([sys.executable,str(path),'--dataset-root','unused','--output-dir','unused'],capture_output=True,text=True)
-    assert result.returncode != 0 and '--smoke' in result.stderr

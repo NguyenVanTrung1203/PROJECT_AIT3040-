@@ -1,0 +1,15 @@
+{
+  "state": "COMPLETE",
+  "artifacts": {
+    "benchmark_protocol.json": "58fda1e15ebd4b1c46ee1cddd08a5a9a418fece4a2dd51e56bc68adce137caa9",
+    "input_fingerprint.json": "d200d92fbf1ca931148df330881c98546b2a3beacd45f6eda496ac3d2e9a5b10",
+    "episode_results.csv": "f9c02439924149062a27270895421c877841d77e6f19f7afe5d22e1496d23b52",
+    "cv_predictions.npz": "89ecfcd1274b2fa2867eefaa06deae7690ae2ce14a4d7f65bdd61c0f94109cbe",
+    "m5a_predictions.npz": "5afc1bfda22b122447df365cadc4b77461ba53de5503e2b098cc7d9ca6d659f3",
+    "scoring_status.json": "07b507f99f074027e0093b29b21a7a089321fa23ac64e80b873469fa580be37d",
+    "benchmark_results.json": "2204c69a8b2df053d9a6b90f44fababb505446ea94b56bf34d8f5db3baa9559d",
+    "scenario_metrics.csv": "5fe0810384db537099dd11a4cddb37a5ddb3e28269443e6438f68ee69249dc44",
+    "acceptance.json": "41d6ff82fa5854b15fff886e0ceae3293ab4b15220f82685d66b6eba8e5f2ed0",
+    "author_test_identity.csv": "70b97e45cedf6c9c39945df16bfbebcc7b93e0fbc1340654851e4c2a16eb6e5d"
+  }
+}

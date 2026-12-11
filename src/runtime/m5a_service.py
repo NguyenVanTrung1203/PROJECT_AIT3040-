@@ -10,7 +10,7 @@ import torch
 
 from src.models.kinematics import cv_displacement, project_forecast
 from src.models.pipeline import forecast
-from src.runtime.config import RuntimeConfig, LOCK_ID, AUTHORITY
+from src.runtime.config import RuntimeConfig, FINAL_LOCK_ID, AUTHORITY
 from src.runtime.trusted_fixture import FixtureProvider, Features, FEATURES, SOURCE
 from src.training.engine import severe_qc
 from src.runtime.verified_context import BatchToken, VerifiedContextError, VerifiedRuntimeContext
@@ -46,12 +46,6 @@ class RuntimeForecast:
     # risk_eligible=False always: risk is not implemented at this boundary.
 
 
-_BOUND_SOURCES = ('src/inference/m5a_wrapper.py', 'src/models/m5a.py',
-                  'src/models/scalers.py', 'src/models/pipeline.py',
-                  'src/models/kinematics.py', 'src/training/engine.py',
-                  'src/training/loss.py', 'src/models/__init__.py',
-                  'src/release/offline_lock.py', 'configs/model_config.yaml',
-                  'configs/projection_config.yaml')
 
 
 def _readonly(array):
@@ -65,7 +59,7 @@ class M5aRuntime:
         if type(config) is not RuntimeConfig or type(provider) is not FixtureProvider:
             raise RuntimeUnavailable('CONFIG_OR_PROVIDER_INVALID')
         if (config.device not in ('cpu', 'cuda') or config.authority != AUTHORITY or
-            config.lock_id != LOCK_ID or config.official_alerts or config.scope != 'ACADEMIC_PROTOTYPE' or
+            config.lock_id != FINAL_LOCK_ID or config.official_alerts or config.scope != 'ACADEMIC_PROTOTYPE' or
             type(config.max_concurrency) is not int or config.max_concurrency < 1 or
             type(config.max_vessels) is not int or config.max_vessels < 2 or
             provider._max_vessels > config.max_vessels):
@@ -104,7 +98,7 @@ class M5aRuntime:
                 self._context.verify_boundary()
                 pairs = tuple((candidate.pair_id, tuple(candidate.vessels)) for candidate in candidates)
                 token = BatchToken(self._context.identity, self._context.config_identity,
-                    self._context.model_generation, LOCK_ID, self._context.identity_obj['pin_sha256'],
+                    self._context.model_generation, self._config.lock_id, self._context.identity_obj['pin_sha256'],
                     snapshot.session_id, snapshot.session_version, snapshot.snapshot_id,
                     snapshot.anchor_utc, snapshot.source_identity, snapshot.fixture_sha256,
                     pairs, float(deadline_monotonic), cancellation, __import__('secrets').token_hex(16))
@@ -129,7 +123,7 @@ class M5aRuntime:
                     if (token.context_identity != self._context.identity or
                             token.config_identity != self._context.config_identity or
                             token.model_generation != self._context.model_generation or
-                            token.lock_id != LOCK_ID or token.pin_sha256 != self._context.identity_obj['pin_sha256']):
+                            token.lock_id != self._config.lock_id or token.pin_sha256 != self._context.identity_obj['pin_sha256']):
                         raise VerifiedContextError('batch context binding mismatch')
             except VerifiedContextError as exc:
                 raise RuntimeUnavailable('BATCH_TOKEN_INVALID') from exc
@@ -249,7 +243,7 @@ class M5aRuntime:
                 except ValueError as exc:
                     raise RuntimeUnavailable('STALE_RESULT_DISCARDED') from exc
                 return RuntimeForecast(snapshot.session_id, snapshot.session_version, snapshot.snapshot_id,
-                    snapshot.anchor_utc, candidate.pair_id, encounter.encounter_id, LOCK_ID, times, tuple(vessels),
+                    snapshot.anchor_utc, candidate.pair_id, encounter.encounter_id, self._config.lock_id, times, tuple(vessels),
                     'AVAILABLE' if all(v.en is not None for v in vessels) else 'UNAVAILABLE', False)
         finally:
             self._semaphore.release()

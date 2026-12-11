@@ -1,0 +1,28 @@
+{
+  "product_version": "V1",
+  "runtime_role": "OFFICIAL_V1_ACADEMIC_DEMO_ACTIVE",
+  "final_run_id": "final_20261210_seed20261110",
+  "candidate_manifest_sha256": "db02ac43648799019347edab54c47cd41d116d12283f25d674d75f063b592f74",
+  "original_checkpoint_sha256": "1df2d50fb365a2f2aafa8d6f88230fc0300b49987c138dfbc9257836d2bb7ce9",
+  "safe_weights_sha256": "d3c7ffa3ee9d39b53a6e24c0fcaed3fef01da7cbb7b61ff88b6fe646821c5b2c",
+  "input_scaler_sha256": "9aa297f05e42a15f314d9092648563a0147d0453d45e8ada829d9f620fc21d39",
+  "residual_scaler_sha256": "24cbebcaf67c9bfd395d7c374f9f12e4a92fb348524a00d3a4674853c779b1cc",
+  "calibration_sha256": "19665df45f90912074c26254b3bafdf21361a6258a7afa2309230090fc11ede7",
+  "benchmark_completion_sha256": "b654f2196d1fa5444d9823dcfcc7e963acd10ec0f69f1c0e777312ccb3d939d2",
+  "benchmark_scientific_status": "BENCHMARK_FAIL",
+  "technical_benchmark_status": "PASS",
+  "thresholds": {
+    "CV": 0.555,
+    "M5a": 0.495,
+    "comparator": ">="
+  },
+  "scope": "research/demo integration",
+  "epoch": 45,
+  "parameter_count": 15390,
+  "activation": {
+    "status": "ACTIVE",
+    "scope": "ACADEMIC_PROTOTYPE",
+    "historical_candidate_manifest_role": "CANDIDATE_NOT_ACTIVATED",
+    "scientific_benchmark_status": "BENCHMARK_FAIL"
+  }
+}

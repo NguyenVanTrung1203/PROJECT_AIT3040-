@@ -10,7 +10,7 @@ import numpy as np
 
 from scripts.contract_identity_reference import encounter_id, pair_and_online_roles
 from src.risk.adapter import ref, verify_reference
-from src.runtime.config import resolve_threshold, LOCK_ID
+from src.runtime.config import resolve_threshold
 from src.runtime.m5a_service import M5aRuntime, RuntimeUnavailable
 from src.runtime.trusted_fixture import FixtureProvider
 
@@ -197,7 +197,7 @@ class FixtureRiskHarness:
                 reason = 'ARTIFACT_INTEGRITY_FAILURE'
             if result is not None:
                 if (result.session_id, result.session_version, result.snapshot_id, result.anchor_utc,
-                    result.pair_id, result.encounter_id) != identity or result.lock_id != LOCK_ID:
+                    result.pair_id, result.encounter_id) != identity or result.lock_id != self._model._config.lock_id:
                     raise RuntimeUnavailable('FORECAST_BINDING_MISMATCH')
                 if result.timestamps != tuple(_utc_plus(snapshot.anchor_utc, i) for i in range(1, 16)):
                     raise RuntimeUnavailable('FORECAST_TIME_MISMATCH')
@@ -220,7 +220,7 @@ class FixtureRiskHarness:
         calibration = 'CALIBRATED' if threshold is not None else 'NOT_CALIBRATED'
         missing_history = reason == 'INSUFFICIENT_OR_INVALID_HISTORY'
         status = {'schema_version': '1.0.0', 'requested_model': 'M5A', 'active_model': wire_model,
-                  'model_version': LOCK_ID if active else None, 'artifact_version': LOCK_ID if active else None,
+                  'model_version': self._model._config.lock_id if active else None, 'artifact_version': self._model._config.lock_id if active else None,
                   'inference_status': 'SUCCESS' if active else ('NOT_RUN' if missing_history else 'FORECAST_UNAVAILABLE'),
                   'data_status': 'INSUFFICIENT_DATA' if missing_history else 'VALID',
                   'fallback_used': fallback, 'fallback_reason': '; '.join(sorted({v.fallback_reason for v in result.vessels if v.fallback_reason})) if fallback else None,
@@ -234,7 +234,7 @@ class FixtureRiskHarness:
                     'predicted_closest_time_minutes': None, 'predicted_closest_timestamp': None,
                     'predicted_cpa_status': 'UNAVAILABLE', 'predicted_cpa_score': None, 'current_cpa_score': None,
                     'rule_score': None, 'risk_score': None, 'threshold': threshold,
-                    'threshold_version': LOCK_ID if threshold is not None else None, 'calibration_status': calibration,
+                    'threshold_version': self._model._config.lock_id if threshold is not None else None, 'calibration_status': calibration,
                     'threshold_model': wire_model if threshold is not None else None, 'alert_triggered': decision,
                     'decision_status': 'DECIDED' if decision is not None else ('INSUFFICIENT_DATA' if missing_history else 'UNAVAILABLE' if reason else 'NOT_CALIBRATED'),
                     'decision_reason': reason or ('THRESHOLD_APPLIED' if decision is not None else 'AUTHORITY_UNAVAILABLE'),

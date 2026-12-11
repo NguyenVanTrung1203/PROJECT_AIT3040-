@@ -7,16 +7,12 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Mapping
-import json
 
-from src.release.offline_lock import verify_active
 
-BASELINE = "8f252c522914aa30ba05bd28368ec60cab71c5a6"
-LOCK_ID = "offline-t14-15980ed4f7255ddbdb943979"
-MANIFEST_SHA = "257e77a3a5ae2b2175926145cc0d3c483ccacdaf80f3479d9c352d69f8f6dcdc"
-PAYLOAD_SHA = "15980ed4f7255ddbdb943979df7dda320ac4ae448e24feb357fa51f3dd38dd79"
 AUTHORITY = "S5-D10-TRUNG-ACADEMIC-PROTOTYPE"
-THRESHOLDS = {"M5a": Decimal("0.420"), "CV": Decimal("0.435")}
+FINAL_LOCK_ID = "demo-v1-yanglei-final-20261210"
+FINAL_PIN_SHA = "e77a47845a61027ecb38e2b8f870186dd473ddae3a96fff2dcb26db47b371032"
+FINAL_THRESHOLDS = {"M5a": Decimal("0.495"), "CV": Decimal("0.555")}
 
 
 class RuntimeConfigurationError(ValueError):
@@ -72,8 +68,10 @@ def load_config(env: Mapping[str, str]) -> RuntimeConfig:
         raise RuntimeConfigurationError("official alerts are not authorized")
     if env.get("AIT3040_RUNTIME_SCOPE", "ACADEMIC_PROTOTYPE") != "ACADEMIC_PROTOTYPE":
         raise RuntimeConfigurationError("invalid runtime scope")
-    if env.get("AIT3040_MODEL_LOCK_ID", LOCK_ID) != LOCK_ID:
+    lock_id = env.get("AIT3040_MODEL_LOCK_ID", FINAL_LOCK_ID)
+    if lock_id != FINAL_LOCK_ID:
         raise RuntimeConfigurationError("invalid lock identity")
+    points = FINAL_THRESHOLDS
     try:
         vessel_text = env["AIT3040_DEMO_MAX_VESSELS"]
         concurrency_text = env["AIT3040_MAX_CONCURRENCY"]
@@ -84,16 +82,19 @@ def load_config(env: Mapping[str, str]) -> RuntimeConfig:
         raise RuntimeConfigurationError("invalid resource bounds") from exc
     if vessels < 2 or concurrency < 1:
         raise RuntimeConfigurationError("resource bounds outside allowed limits")
-    m5a = _decimal(env.get("AIT3040_M5A_THRESHOLD", "0.420"), "M5a threshold")
-    cv = _decimal(env.get("AIT3040_CV_THRESHOLD", "0.435"), "CV threshold")
-    if m5a != THRESHOLDS["M5a"] or cv != THRESHOLDS["CV"]:
+    m5a = _decimal(env.get("AIT3040_M5A_THRESHOLD", str(points['M5a'])), "M5a threshold")
+    cv = _decimal(env.get("AIT3040_CV_THRESHOLD", str(points['CV'])), "CV threshold")
+    if m5a != points["M5a"] or cv != points["CV"]:
         raise RuntimeConfigurationError("threshold does not match approved operating point")
-    package = Path(env["AIT3040_MODEL_PACKAGE"]).expanduser().resolve()
-    pin = Path(env["AIT3040_MODEL_MANIFEST_PIN"]).expanduser().resolve()
+    root = Path(__file__).resolve().parents[2]
+    package = Path(env["AIT3040_MODEL_PACKAGE"]).expanduser()
+    pin = Path(env["AIT3040_MODEL_MANIFEST_PIN"]).expanduser()
+    package = (package if package.is_absolute() else root / package).resolve()
+    pin = (pin if pin.is_absolute() else root / pin).resolve()
     if not package.is_dir() or not pin.is_file() or pin.is_relative_to(package):
         raise RuntimeConfigurationError("external package or pin path is missing or invalid")
     return RuntimeConfig(package, pin, env["AIT3040_RUNTIME_DEVICE"], AUTHORITY,
-                         vessels, concurrency, LOCK_ID, m5a, cv)
+                         vessels, concurrency, lock_id, m5a, cv)
 
 
 def resolve_threshold(config: RuntimeConfig | None, active_models: tuple[str, str],
@@ -106,30 +107,11 @@ def resolve_threshold(config: RuntimeConfig | None, active_models: tuple[str, st
     """
     if config is None:
         return ThresholdResult(False, None, "AUTHORITY_UNAVAILABLE")
-    if official_alert or config.official_alerts or config.scope != "ACADEMIC_PROTOTYPE":
-        return ThresholdResult(False, None, "SCOPE_UNAUTHORIZED")
-    if config.authority != AUTHORITY or config.lock_id != LOCK_ID:
+    if config.lock_id != FINAL_LOCK_ID:
         return ThresholdResult(False, None, "AUTHORITY_UNAVAILABLE")
-    if (not isinstance(active_models, tuple) or len(active_models) != 2
-            or not all(isinstance(model, str) for model in active_models)
-            or active_models[0] != active_models[1] or active_models[0] not in THRESHOLDS):
-        return ThresholdResult(False, None, "MODEL_UNAVAILABLE")
-    if config.m5a_threshold != THRESHOLDS["M5a"] or config.cv_threshold != THRESHOLDS["CV"]:
-        return ThresholdResult(False, None, "THRESHOLD_INVALID")
     try:
-        if not config.package_path.is_dir() or not config.pin_path.is_file() or config.pin_path.resolve().is_relative_to(config.package_path.resolve()):
-            raise RuntimeConfigurationError("missing external package or pin")
-        pin = json.loads(config.pin_path.read_text(encoding="utf-8"))
-        if (pin.get("manifest_sha256") != MANIFEST_SHA or pin.get("lock_id") != LOCK_ID
-                or pin.get("payload_sha256") != PAYLOAD_SHA):
-            raise RuntimeConfigurationError("external pin mismatch")
-        release = verify_active(config.package_path, MANIFEST_SHA)
-        points = release.get("operating_points", {})
-        model = active_models[0]
-        if (release.get("lock_id") != LOCK_ID or release.get("package_identity") != PAYLOAD_SHA
-                or points.get("comparator") != ">="
-                or _decimal(str(points.get(model, {}).get("threshold")), "release threshold") != THRESHOLDS[model]):
-            raise RuntimeConfigurationError("release identity or threshold mismatch")
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        from src.runtime.verified_context import _load_final_package, resolve_final_threshold
+        metadata, _, _, _ = _load_final_package(config)
+        return resolve_final_threshold(config, metadata['manifest'], active_models, official_alert=official_alert)
+    except Exception:
         return ThresholdResult(False, None, "RELEASE_UNAVAILABLE")
-    return ThresholdResult(True, THRESHOLDS[active_models[0]], None, AUTHORITY, ">=")
